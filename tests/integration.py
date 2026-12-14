@@ -1,0 +1,131 @@
+"""Test ordered, conditional replay against two independent JetStream servers."""
+
+import base64
+import contextlib
+import json
+import runpy
+import secrets
+import time
+from types import SimpleNamespace
+
+from runtime import TOOL, command, instance, report
+
+api = runpy.run_path(str(TOOL))
+
+
+def settings(seed, side):
+    return [], ["-js", "-sd", "/tmp/trial"], {}
+
+
+def exercise(a, b, seed):
+    with contextlib.ExitStack() as cleanup:
+        urls = ["nats://" + host + "/ORDERS" for host in (a, b)]
+        args = [*urls, "--allow-plaintext"]
+        config = SimpleNamespace(allow_plaintext=True, tls_first=False, timeout=6)
+
+        def connect(raw, side):
+            endpoint = api["Endpoint"](raw, side, config, None)
+            for _ in range(100):
+                try:
+                    client = api["Client"](endpoint, cleanup)
+                    client.api(
+                        "CREATE",
+                        {
+                            "name": "ORDERS",
+                            "subjects": ["orders.>"],
+                            "storage": "file",
+                            "num_replicas": 1,
+                            "retention": "limits",
+                        },
+                    )
+                    return client
+                except (OSError, api["Refused"]):
+                    time.sleep(0.2)
+            raise RuntimeError("JetStream unavailable")
+
+        src, dst = (connect(url, side) for url, side in zip(urls, "ab"))
+        messages = [
+            ("orders.created", b"", b""),
+            (
+                "orders.updated",
+                bytes(range(256)) * 97,
+                b"NATS/1.0\r\nX-Trace: first\r\nX-Trace: second\r\nNats-Msg-Id: unique-2\r\n\r\n",
+            ),
+            ("orders.state.final", seed.encode(), b"NATS/1.0\r\nX-Event: ship\r\n\r\n"),
+        ]
+
+        def plan(status=0):
+            return report("plan", *args, status=status)
+
+        def apply(p, status=0):
+            command("apply", *args, "--isolated", "--approve", p["approval"], status=status)
+
+        assert plan()["first_pending"] is None
+        for message in messages[:2]:
+            src.request(*message)
+        stale = plan()
+        assert stale["last_pending"] == 2
+        src.request(*messages[2])
+        apply(stale, 1)
+        assert dst.api("INFO")["state"]["messages"] == 0
+        dst.request(*messages[0])
+        pending = plan()
+        assert pending["first_pending"] == 2 and pending["last_pending"] == 3
+        assert report("check", *args, status=1)["reasons"] == ["pending_messages"]
+        apply(pending)
+        apply(pending, 1)
+        for seq, (subject, payload, headers) in enumerate(messages, 1):
+            msg = dst.api("MSG.GET", dict(seq=seq))["message"]
+            assert msg["subject"] == subject and msg["seq"] == seq
+            assert base64.b64decode(msg.get("data", "")) == payload
+            actual = base64.b64decode(msg.get("hdrs", ""))
+            if headers:
+                assert actual.startswith(headers[:-2])
+                assert b"Nats-Expected-Last-Sequence: " + str(seq - 1).encode() + b"\r\n" in actual
+        try:
+            dst.request("orders.stale", b"must fail", api["publish_headers"]("ORDERS", 1, []))
+        except api["Refused"]:
+            pass
+        else:
+            raise AssertionError("the target accepted an out-of-date publish condition")
+        assert dst.api("INFO")["state"]["messages"] == len(messages)
+        command("verify", *args)
+        verified = report("check", *args)
+        assert verified["healthy"]
+        current = plan()
+        assert current["source_sha256"] == current["target_sha256"]
+        apply(current)
+        dst.request("orders.local", b"preserve")
+        assert plan(1)["reason"] == "target_ahead"
+        src.request("orders.local", b"different")
+        rejected = plan(1)
+        assert rejected["blocked"] and "approval" not in rejected
+        apply(current, 1)
+        assert base64.b64decode(dst.api("MSG.GET", dict(seq=4))["message"]["data"]) == b"preserve"
+        mismatch = report("check", *args, status=1)
+        assert mismatch["reasons"] == ["divergent_messages"]
+        assert src.api("MSG.DELETE", dict(seq=2))["success"]
+        gap = report("check", *args, status=1)
+        assert gap["reasons"] == ["source_invalid"]
+        command("plan", *args, status=1)
+        return dict(
+            verified=verified,
+            divergent=mismatch,
+            deleted_sequence=gap,
+            server_versions=[src.version, dst.version],
+            stale_plan_no_writes=True,
+            expected_sequence_enforced=True,
+            preserved_repeated_headers=True,
+            preserved_existing_prefix=True,
+            target_ahead_blocked=True,
+            restart_sequence=2,
+            verified_empty_and_binary_payloads=True,
+        )
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("do not run with optimized Python")
+    seed = secrets.token_hex(24)
+    with instance(*settings(seed, "a")) as a, instance(*settings(seed, "b")) as b:
+        print(json.dumps(exercise(a, b, seed), sort_keys=True))

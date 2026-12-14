@@ -1,0 +1,685 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT-0
+"""Review and replay a contiguous JetStream prefix to an isolated second NATS server."""
+
+import argparse
+import base64
+import binascii
+import contextlib
+import hashlib
+import json
+import os
+import re
+import secrets
+import signal
+import socket
+import ssl
+import sys
+from urllib.parse import urlsplit
+
+VERSION = "0.1.0"
+TOOL = "natsduet"
+
+
+class Refused(Exception):
+    """A sanitized operational error, safe to print."""
+
+
+class Invalid(Refused):
+    """Do not trust the contents returned by this endpoint."""
+
+
+class Usage(Exception):
+    """Invalid local settings. Never include a credential or raw URL."""
+
+
+class Deadline(Exception):
+    pass
+
+
+def expired(*_):
+    raise Deadline()
+
+
+def need(ok, message):
+    if not ok:
+        raise Invalid(message)
+
+
+def unique(items):
+    result = {}
+    for key, value in items:
+        need(key not in result, "duplicate JSON property")
+        result[key] = value
+    return result
+
+
+def reject_constant(_):
+    raise Invalid("invalid JSON number")
+
+
+def decode(data):
+    try:
+        value = json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject_constant)
+    except (ValueError, RecursionError):
+        raise Invalid("invalid JSON response") from None
+    need(isinstance(value, dict), "expected a JSON object")
+    return value
+
+
+def canonical(doc):
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def approval(doc):
+    return hashlib.sha256(canonical(doc)).hexdigest()
+
+
+def health(args, nodes, reasons, metrics):
+    result = dict(schema=1, tool=TOOL, healthy=not reasons, nodes=nodes, reasons=reasons, metrics=metrics)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    elif args.prometheus:
+        print(TOOL + "_healthy", int(not reasons))
+        for name, up in nodes.items():
+            print('%s_node_up{node="%s"} %d' % (TOOL, name, up))
+        for reason in reasons:
+            print('%s_fault{reason="%s"} 1' % (TOOL, reason))
+        for name, value in metrics.items():
+            print(TOOL + "_" + name, value)
+    elif reasons:
+        print("DEGRADED " + ", ".join(reasons))
+    else:
+        print("HEALTHY")
+    return int(bool(reasons))
+
+
+def options(description, source, dest):
+    parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for name, label in (
+        ("plan", "review the proposed changes and get the approval hash"),
+        ("apply", "recheck and carry out a reviewed plan"),
+        ("verify", "read and verify both copies"),
+        ("check", "report pair health without modifying data"),
+    ):
+        cmd = commands.add_parser(name, description=label, help=label, allow_abbrev=False)
+        cmd.add_argument("source", help=source)
+        cmd.add_argument("target", help=dest)
+        cmd.add_argument(
+            "--timeout", type=int, default=300, help="whole operation deadline in seconds (default 300)"
+        )
+        cmd.add_argument("--ca-file", help="PEM trust roots for both TLS endpoints")
+        cmd.add_argument(
+            "--allow-plaintext", action="store_true", help="allow nats:// on an isolated test network"
+        )
+        cmd.add_argument(
+            "--tls-first",
+            action="store_true",
+            help="negotiate TLS before INFO on both tls:// connections",
+        )
+        if name == "apply":
+            cmd.add_argument("--approve", required=True, help="SHA-256 from a reviewed plan")
+        if name in ("check", "plan"):
+            output = cmd.add_mutually_exclusive_group()
+            output.add_argument("--json", action="store_true")
+            if name == "check":
+                output.add_argument("--prometheus", action="store_true")
+        limits(cmd, name)
+    args = parser.parse_args()
+    if not 1 <= args.timeout <= 86400:
+        raise Usage("--timeout must be between 1 and 86400")
+    if args.cmd == "apply" and not re.fullmatch("[a-f0-9]{64}", args.approve):
+        raise Usage("expected the full 64-character lowercase approval hash")
+    return args
+
+
+def main():
+    os.umask(0o077)
+    args = None
+    try:
+        args = parse_arguments()
+        signal.signal(signal.SIGALRM, expired)
+        signal.alarm(args.timeout)
+        try:
+            context = ssl.create_default_context(cafile=args.ca_file)
+        except (ValueError, OSError):
+            raise Usage("unable to load TLS trust roots") from None
+        a = Endpoint(args.source, "a", args, context)
+        b = Endpoint(args.target, "b", args, context)
+        if (a.host.rstrip("."), a.port) == (b.host.rstrip("."), b.port):
+            raise Usage("use two distinct service endpoints")
+        return perform(args, a, b)
+    except Usage as error:
+        print(TOOL + ":", error, file=sys.stderr)
+        return 2
+    except Deadline:
+        if args and args.cmd == "check":
+            return health(args, dict(a=False, b=False), ["timeout"], {})
+        print(TOOL + ": deadline exceeded. Inspect both endpoints before retrying.", file=sys.stderr)
+    except Refused as error:
+        print(TOOL + ":", error, file=sys.stderr)
+    except (OSError, ValueError, RecursionError, OverflowError):
+        print(TOOL + ": could not validate the response or complete local I/O", file=sys.stderr)
+    except KeyboardInterrupt:
+        print(TOOL + ": interrupted. Review a fresh plan before retrying.", file=sys.stderr)
+    finally:
+        signal.alarm(0)
+    return 1
+
+
+STREAM_NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
+MAX_REPLY = 24 << 20
+MAX_LINE = 64 << 10
+
+
+def limits(cmd, name):
+    cmd.add_argument(
+        "--max-messages", type=int, default=1000, help="maximum number per stream (default 1000)"
+    )
+    cmd.add_argument(
+        "--max-bytes",
+        type=int,
+        default=16 << 20,
+        help="message and header bytes per side (default 16 MiB)",
+    )
+    if name == "apply":
+        cmd.add_argument(
+            "--isolated",
+            action="store_true",
+            required=True,
+            help="confirm B has no clients, exports or other writers and A is quiesced",
+        )
+
+
+def parse_arguments():
+    args = options(
+        __doc__, "tls://source.example.org:4222/STREAM", "tls://standby.example.org:4222/STREAM"
+    )
+    if not (1 <= args.max_messages <= 100000 and 1 <= args.max_bytes <= 128 << 20):
+        raise Usage("use positive limits up to 100000 messages and 128 MiB")
+    return args
+
+
+def credentials(side):
+    prefix = TOOL.upper() + "_" + side.upper() + "_"
+    user, password, token = [os.getenv(prefix + k) for k in ("USER", "PASSWORD", "TOKEN")]
+    for field in [user, password, token]:
+        if field is not None and (not field or len(field) > 8192 or not field.isprintable()):
+            raise Usage("invalid credentials for " + side.upper())
+    if token is not None:
+        if user is not None or password is not None:
+            raise Usage("use a token or a user and password pair")
+        return {"auth_token": token}
+    if user is None and password is None:
+        return {}
+    if user is None or password is None:
+        raise Usage("both user and password required for " + side.upper())
+    return {"user": user, "pass": password}
+
+
+class Endpoint:
+    def __init__(self, raw, side, args, context):
+        if not re.fullmatch(r"(?:nats|tls)://[!-~]+", raw) or "?" in raw or "#" in raw:
+            raise Usage("use a nats:// or tls:// address and stream")
+        try:
+            url = urlsplit(raw)
+            self.host = url.hostname
+            self.port = 4222 if url.port is None else url.port
+        except ValueError:
+            raise Usage("invalid host or port") from None
+        if (
+            not self.host
+            or not self.port
+            or not re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?", url.netloc)
+            or not re.fullmatch("/" + STREAM_NAME, url.path)
+        ):
+            raise Usage("invalid server address or stream name")
+        self.tls = url.scheme == "tls"
+        if not self.tls and (
+            args.tls_first or (self.host not in ("127.0.0.1", "::1") and not args.allow_plaintext)
+        ):
+            raise Usage("use TLS or --allow-plaintext only on an isolated test network")
+        self.side = side
+        self.auth = credentials(side)
+        self.context = context
+        self.stream = url.path[1:]
+        self.url = raw
+        self.args = args
+
+
+class Client:
+    """A single scoped connection, one outstanding request, no reconnect or redirection."""
+
+    def __init__(self, endpoint, cleanup):
+        self.ep = endpoint
+        self.cleanup = cleanup
+        self.serial = 0
+        self.sock = socket.create_connection(
+            (endpoint.host, endpoint.port), timeout=endpoint.args.timeout
+        )
+        cleanup.callback(self.sock.close)
+        if endpoint.tls and endpoint.args.tls_first:
+            self.secure()
+        self.reader = cleanup.enter_context(self.sock.makefile("rb"))
+        op, _, payload = self.line().partition(b" ")
+        need(op == b"INFO", "expected NATS server greeting")
+        info = decode(payload)
+        self.identity = info.get("server_id")
+        self.max_payload = info.get("max_payload")
+        self.version = info.get("version", "unknown")
+        need(
+            isinstance(self.identity, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.identity),
+            "invalid server ID",
+        )
+        need(
+            info.get("headers") is True
+            and info.get("jetstream") is True
+            and type(self.max_payload) is int
+            and self.max_payload > 0,
+            "headers and JetStream required",
+        )
+        if endpoint.tls and not endpoint.args.tls_first:
+            self.reader.close()
+            self.secure()
+            self.reader = cleanup.enter_context(self.sock.makefile("rb"))
+        if not endpoint.tls and info.get("tls_required"):
+            raise Refused("the server requires a tls:// URL")
+        config = dict(
+            name=TOOL,
+            lang="python",
+            version=VERSION,
+            verbose=False,
+            pedantic=True,
+            protocol=1,
+            headers=True,
+            no_responders=True,
+            tls_required=endpoint.tls,
+            **endpoint.auth,
+        )
+        self.sock.sendall(b"CONNECT " + canonical(config) + b"\r\nPING\r\n")
+        need(self.next_line() == b"PONG", "NATS connection not confirmed")
+
+    def secure(self):
+        self.sock = self.ep.context.wrap_socket(self.sock, server_hostname=self.ep.host)
+        self.cleanup.callback(self.sock.close)
+
+    def line(self):
+        raw = self.reader.readline(MAX_LINE + 1)
+        if not raw:
+            raise Refused("connection closed. Check both streams before retrying")
+        need(len(raw) <= MAX_LINE and raw.endswith(b"\r\n"), "invalid NATS control line")
+        return raw[:-2]
+
+    def next_line(self):
+        while True:
+            line = self.line()
+            if line == b"PING":
+                self.sock.sendall(b"PONG\r\n")
+            elif line.startswith(b"-ERR"):
+                raise Refused("NATS refused the request. Check access and stream settings")
+            elif line.startswith(b"INFO "):
+                info = decode(line[5:])
+                need(info.get("server_id", self.identity) == self.identity, "server identity changed")
+            elif line != b"+OK":
+                return line
+
+    def request(self, subject, data=b"", headers=b""):
+        size = len(headers) + len(data)
+        need(size <= self.max_payload, "outgoing message is too large")
+        self.serial += 1
+        sid = str(self.serial).encode()
+        inbox = b"_INBOX." + secrets.token_hex(16).encode()
+        prefix = b"SUB " + inbox + b" " + sid + b"\r\nUNSUB " + sid + b" 1\r\n"
+        fields = subject.encode("ascii") + b" " + inbox + b" "
+        length = str(size).encode()
+        op = b"HPUB " + fields + str(len(headers)).encode() + b" " if headers else b"PUB " + fields
+        self.sock.sendall(prefix + op + length + b"\r\n" + headers + data + b"\r\n")
+        fields = self.next_line().split()
+        need(fields and fields[0] in [b"MSG", b"HMSG"], "unexpected NATS response")
+        has_headers = fields[0] == b"HMSG"
+        need(
+            len(fields) == (5 if has_headers else 4) and fields[1] == inbox and fields[2] == sid,
+            "unexpected reply origin",
+        )
+        total = fields[-1]
+        head = fields[-2] if has_headers else b"0"
+        need(all(re.fullmatch(b"[0-9]{1,9}", v) for v in [total, head]), "invalid NATS frame length")
+        length, offset = int(total), int(head)
+        need(offset <= length <= MAX_REPLY, "reply size outside limits")
+        raw = self.reader.read(length + 2)
+        need(len(raw) == length + 2 and raw.endswith(b"\r\n"), "truncated NATS reply")
+        if has_headers:
+            need(
+                raw[:offset].startswith(b"NATS/1.0\r\n") and raw[:offset].endswith(b"\r\n\r\n"),
+                "unexpected NATS response status",
+            )
+        result = decode(raw[offset:-2])
+        if "error" in result:
+            raise Refused("JetStream refused the request. Review the current stream state")
+        return result
+
+    def api(self, verb, params=None):
+        return self.request("$JS.API.STREAM." + verb + "." + self.ep.stream, canonical(params or {}))
+
+
+def valid_token(part):
+    return bool(re.fullmatch(r"[a-zA-Z0-9_+-]+", part))
+
+
+def subject_parts(value, pattern=False):
+    need(isinstance(value, str) and 0 < len(value) <= 512, "invalid subject length")
+    parts = value.split(".")
+    need(parts[0].upper() != "_INBOX" and valid_token(parts[0]), "reserved or unscoped subject")
+    for i, item in enumerate(parts[1:], 1):
+        wildcard = pattern and (item == "*" or (item == ">" and i == len(parts) - 1))
+        need(wildcard or valid_token(item), "invalid subject")
+    return parts
+
+
+def matches(subject, filters):
+    parts = subject_parts(subject)
+    for spec in filters:
+        tokens = subject_parts(spec, True)
+        for i, item in enumerate(tokens):
+            if i >= len(parts):
+                break
+            if item == ">":
+                return True
+            if item not in ("*", parts[i]):
+                break
+        else:
+            if len(tokens) == len(parts):
+                return True
+    return False
+
+
+def unbase(value):
+    need(isinstance(value, str), "invalid message data")
+    try:
+        return base64.b64decode(value, validate=True)
+    except (ValueError, binascii.Error):
+        raise Invalid("invalid base64 data") from None
+
+
+def user_headers(data):
+    if not data:
+        return [], None
+    need(
+        len(data) <= MAX_LINE and data.startswith(b"NATS/1.0\r\n") and data.endswith(b"\r\n\r\n"),
+        "invalid message headers",
+    )
+    retained = []
+    msgid = None
+    for line in data.split(b"\r\n")[1:-2]:
+        key, sep, value = line.partition(b":")
+        need(
+            sep
+            and re.fullmatch(rb"[A-Za-z0-9_-]+", key)
+            and not any(v < 32 and v != 9 or v == 127 for v in value),
+            "invalid message header",
+        )
+        if key in (b"Nats-Expected-Last-Sequence", b"Nats-Expected-Stream"):
+            continue
+        if key.lower().startswith(b"nats-"):
+            need(
+                key == b"Nats-Msg-Id" and value.strip() and msgid is None,
+                "unsafe or repeated control header",
+            )
+            msgid = value.strip()
+        retained.append(line)
+    return retained, msgid
+
+
+def publish_headers(name, seq, rows):
+    return b"\r\n".join(
+        [
+            b"NATS/1.0",
+            *rows,
+            b"Nats-Expected-Stream: " + name.encode(),
+            b"Nats-Expected-Last-Sequence: " + str(seq - 1).encode(),
+            b"",
+            b"",
+        ]
+    )
+
+
+def stream_state(client):
+    response = client.api("INFO")
+    config = response.get("config")
+    state = response.get("state")
+    created = response.get("created")
+    need(
+        isinstance(config, dict) and isinstance(state, dict) and isinstance(created, str) and created,
+        "incomplete stream information",
+    )
+    need(
+        config.get("name") == client.ep.stream
+        and config.get("num_replicas") == 1
+        and config.get("storage") == "file"
+        and config.get("retention") == "limits",
+        "use independent, single-replica file streams with limits retention",
+    )
+    filters = config.get("subjects")
+    need(isinstance(filters, list) and 0 < len(filters) <= 256, "a scoped subject set is required")
+    for pattern in filters:
+        subject_parts(pattern, True)
+    need(
+        not any(
+            config.get(k)
+            for k in (
+                "sources",
+                "mirror",
+                "republish",
+                "subject_transform",
+                "allow_msg_ttl",
+                "allow_msg_schedules",
+                "allow_rollup_hdrs",
+                "sealed",
+                "allow_atomic",
+                "allow_msg_counter",
+            )
+        ),
+        "unsupported stream transformations, retention or control features",
+    )
+    if client.ep.side == "b":
+        need(
+            all(config.get(k) == -1 for k in ("max_msgs", "max_bytes", "max_msgs_per_subject"))
+            and config.get("max_age") == 0,
+            "target must not evict messages",
+        )
+        need(state.get("consumer_count") == 0, "remove or isolate target JetStream consumers first")
+    count, first, last = (state.get(k) for k in ("messages", "first_seq", "last_seq"))
+    need(all(type(v) is int and v >= 0 for v in [count, first, last]), "invalid stream counters")
+    need(count <= client.ep.args.max_messages, "stream exceeds --max-messages")
+    need(
+        last == count and (first == 1 or count == first == 0) and not state.get("num_deleted"),
+        "stream has a gap, purge or non-default starting sequence",
+    )
+    return dict(server=client.identity, created=created, config=config, count=count)
+
+
+class Snapshot:
+    def __init__(self, client):
+        self.client = client
+        self.state = stream_state(client)
+        self.messages = []
+        self.digests = []
+        self.bytes = 0
+        ids = set()
+        for seq in range(1, self.state["count"] + 1):
+            msg = client.api("MSG.GET", dict(seq=seq)).get("message")
+            need(
+                isinstance(msg, dict) and type(msg.get("seq")) is int and msg["seq"] == seq,
+                "missing or unexpected sequence",
+            )
+            subject = msg.get("subject")
+            need(
+                matches(subject, self.state["config"]["subjects"]), "subject outside the configured scope"
+            )
+            payload = unbase(msg.get("data", ""))
+            raw = unbase(msg.get("hdrs", ""))
+            self.bytes += len(payload) + len(raw)
+            need(self.bytes <= client.ep.args.max_bytes, "stream exceeds --max-bytes")
+            rows, msgid = user_headers(raw)
+            if msgid is not None:
+                need(msgid not in ids, "duplicate message ID in replay window")
+                ids.add(msgid)
+            self.messages.append((subject, payload, rows))
+            self.digests.append(
+                approval(
+                    [
+                        seq,
+                        subject,
+                        [base64.b64encode(line).decode() for line in rows],
+                        hashlib.sha256(payload).hexdigest(),
+                    ]
+                )
+            )
+        self.unchanged()
+
+    def unchanged(self):
+        need(
+            self.state == stream_state(self.client),
+            "stream changed during review. Quiesce writers and retry",
+        )
+
+
+def compare(a, b):
+    if a.state["server"] == b.state["server"]:
+        return "identity_mismatch"
+    if sorted(a.state["config"]["subjects"]) != sorted(b.state["config"]["subjects"]):
+        return "stream_mismatch"
+    if len(b.digests) > len(a.digests):
+        return "target_ahead"
+    if b.digests != a.digests[: len(b.digests)]:
+        return "divergent_messages"
+    return None
+
+
+def batch(a, b):
+    target = b.client
+    max_size = b.state["config"].get("max_msg_size")
+    need(type(max_size) is int and (max_size == -1 or max_size > 0), "invalid target message limit")
+    size_limit = min(target.max_payload, max_size) if max_size > 0 else target.max_payload
+    result = []
+    total = b.bytes
+    for i in range(len(b.messages), len(a.messages)):
+        subject, data, rows = a.messages[i]
+        head = publish_headers(target.ep.stream, i + 1, rows)
+        size = len(head) + len(data)
+        total += size
+        need(
+            len(head) <= MAX_LINE and size <= size_limit,
+            "message including conditions exceeds target limits",
+        )
+        need(total <= target.ep.args.max_bytes, "projected target exceeds --max-bytes")
+        result.append((i + 1, subject, data, head))
+    return result
+
+
+def replay(a, b, items):
+    a.unchanged()
+    b.unchanged()
+    for seq, subject, data, headers in items:
+        ack = b.client.request(subject, data, headers)
+        need(
+            ack.get("stream") == b.client.ep.stream
+            and type(ack.get("seq")) is int
+            and ack["seq"] == seq
+            and ack.get("duplicate", False) is False,
+            "unexpected publish acknowledgement. Stop writers and review again",
+        )
+    if items:
+        after = Snapshot(b.client)
+        a.unchanged()
+        need(
+            after.state["created"] == b.state["created"]
+            and after.state["config"] == b.state["config"]
+            and after.digests == a.digests,
+            "read-back mismatch. Inspect both streams",
+        )
+
+
+def perform(args, src, dst):
+    with contextlib.ExitStack() as cleanup:
+        snapshots = []
+        reasons = []
+        nodes = dict(a=False, b=False)
+        for endpoint, label in ((src, "source"), (dst, "target")):
+            try:
+                client = Client(endpoint, cleanup)
+                nodes[endpoint.side] = True
+                snapshots.append(Snapshot(client))
+            except (OSError, Refused) as exc:
+                if args.cmd != "check":
+                    if isinstance(exc, Refused):
+                        raise
+                    raise Refused("could not query the " + label + " server") from None
+                reasons.append(label + ("_invalid" if isinstance(exc, Invalid) else "_unavailable"))
+        if reasons:
+            return health(args, nodes, reasons, {})
+        a, b = snapshots
+        blocked = compare(a, b)
+        pending = max(0, len(a.messages) - len(b.messages))
+        metrics = dict(
+            source_messages=len(a.messages),
+            target_messages=len(b.messages),
+            pending_messages=pending,
+            source_bytes=a.bytes,
+        )
+        if args.cmd == "check":
+            return health(
+                args, nodes, [blocked] if blocked else (["pending_messages"] if pending else []), metrics
+            )
+        if args.cmd == "verify":
+            if blocked or pending:
+                raise Refused("streams differ or are incompatible. Inspect a plan")
+            print("Verified %d ordered messages" % len(a.messages))
+            return 0
+        items = [] if blocked else batch(a, b)
+        plan = dict(
+            schema=1,
+            tool=TOOL,
+            source=src.url,
+            target=dst.url,
+            metrics=metrics,
+            blocked=bool(blocked),
+            reason=blocked,
+            first_pending=items[0][0] if items else None,
+            last_pending=items[-1][0] if items else None,
+            source_sha256=approval(a.digests),
+            target_sha256=approval(b.digests),
+        )
+        if not blocked:
+            plan["approval"] = approval([plan, a.state, b.state])
+        if args.cmd == "plan":
+            if args.json:
+                print(json.dumps(plan, sort_keys=True))
+            else:
+                print("Source", src.url, plan["source_sha256"])
+                print("Target", dst.url, plan["target_sha256"])
+                if blocked:
+                    print("BLOCKED", blocked)
+                else:
+                    if items:
+                        print("Replay sequences", items[0][0], "through", items[-1][0])
+                    else:
+                        print("No messages to replay")
+                    print("Approval", plan["approval"])
+            return int(bool(blocked))
+        if blocked or args.approve != plan["approval"]:
+            raise Refused("incompatible stream or expired plan. No messages published")
+        try:
+            replay(a, b, items)
+        except (Refused, OSError):
+            raise Refused(
+                "could not confirm replay. Inspect both streams and review a fresh plan"
+            ) from None
+        print("Replayed and verified %d messages" % len(items))
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

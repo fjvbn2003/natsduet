@@ -1,0 +1,96 @@
+# natsduet
+
+[한국어](README.ko.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
+
+**Resume a small JetStream replay at the first missing sequence.**
+
+An import stopped after message 82 of 100. Can you safely add the last 18?
+Read both single-replica streams, compare the entire prefix, then review
+an exact sequence range before publishing anything to the isolated
+destination. A different message at 37 blocks the whole batch.
+
+[bin/natsduet](bin/natsduet) is a single Python 3.9+ file for Linux and
+macOS. It speaks the [NATS client protocol](https://docs.nats.io/reference/protocols/client)
+and JetStream API directly. It has no background process or automatic promotion.
+
+## Try the interruption drill
+
+```sh
+make lint test
+make integration
+```
+
+The first command uses local protocol fixtures. The second starts two
+pinned NATS servers with JetStream on loopback using Docker or
+`RUNTIME=podman`. It exercises partial replay, empty and binary events,
+repeated headers, a stale plan, a competing publish, divergence and
+a deleted sequence. [Two-host results on NATS 2.15.3](tests/two-guest.json).
+
+## Review and replay
+
+1. Freeze publishers on A and isolate B. Use two independent servers
+   with existing file streams, one replica each, limits retention and
+   identical, scoped subjects. Keep B free of other writers, consumers,
+   ordinary subscribers, service handlers, subject mappings, bridges
+   and exports. A replay publishes **live messages** to their original
+   subjects. A subscriber could repeat a payment or a notification.
+2. Supply `NATSDUET_A_TOKEN` or the pair `NATSDUET_A_USER` and
+   `NATSDUET_A_PASSWORD` via the environment. Use `NATSDUET_B_` for B.
+   Allow requests to `$JS.API.STREAM.INFO.<stream>` and
+   `$JS.API.STREAM.MSG.GET.<stream>` with replies to `_INBOX.*`.
+   Grant publish access to the selected subjects on B only at apply time.
+3. Plan and compare the endpoints, SHA-256 values and sequence range.
+
+```sh
+a=tls://source.example.org:4222/ORDERS
+b=tls://standby.example.org:4222/ORDERS
+bin/natsduet plan "$a" "$b" --json
+```
+
+Copy the full reviewed hash into `REVIEWED_PLAN`. The hash binds the
+snapshot, server identities, stream creation times and configuration.
+It expires on change. Keep write credentials separately protected.
+The required `--isolated` flag confirms you have checked the conditions
+above. The CLI cannot detect ordinary subscribers, exports or mappings.
+
+```sh
+bin/natsduet apply "$a" "$b" --isolated --approve "$REVIEWED_PLAN"
+bin/natsduet verify "$a" "$b"
+bin/natsduet check "$a" "$b" --prometheus
+```
+
+Each publish includes the expected stream and last sequence. The tool
+checks the acknowledgement, then rereads the destination. An interrupted
+batch can leave a valid prefix. Stop, inspect both sides and review a
+fresh plan. There is no blind retry, deletion or automatic traffic switch.
+
+## What the comparison means
+
+| Observation | Action |
+| --- | --- |
+| B exactly matches sequences 1 through N | Offer only later messages from A |
+| B is ahead, differs, has a consumer or can evict data | Stop and investigate |
+| Gaps, purges, non-default starting positions, mirrors or transforms | Refuse this replay |
+| Matching content | No writes required |
+
+- The digest covers sequence, subject, payload and ordered application
+  headers. Unique `Nats-Msg-Id` values are carried over. The two publish
+  precondition headers are regenerated. Other reserved `Nats-*` fields
+  and duplicate IDs are rejected. Server timestamps, consumer progress,
+  configuration and access policies are outside the copy.
+- Use simple ASCII subjects rooted in a literal application namespace.
+  Use independent default-domain JetStream accounts without routes
+  between the two services. Keep an independent backup and check application
+  invariants before an operator decides where to send traffic. A full
+  scan is a sequence of observations. This cannot guarantee exactly-once
+  downstream effects or a consistent point in time during concurrent writes.
+- Each side defaults to 1,000 messages and 16 MiB of payload and header
+  data in memory. Adjust `--max-messages`, `--max-bytes` and `--timeout`
+  (300 seconds per command). Check destination capacity including the new
+  headers. Use a purpose-built stream backup for large or truncated histories.
+- Use `--ca-file` for custom PEM roots, `--tls-first` for TLS before INFO
+  on both servers. Plain `nats://` outside literal loopback requires
+  `--allow-plaintext` and is for isolated tests only.
+- `check --json` and `check --prometheus` expose aggregate counts without
+  subjects, payloads or credentials. Exit 0 means success, 1 means drift
+  or a failed operation and 2 indicates invalid input.

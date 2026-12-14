@@ -1,0 +1,67 @@
+{
+  "guests": 2,
+  "hosts": "Rocky Linux 9.8, separate KubeVirt workers, rootless Podman",
+  "image": "docker.io/library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a",
+  "observed_at": "2026-12-14T18:30:58+00:00",
+  "result": {
+    "deleted_sequence": {
+      "healthy": false,
+      "metrics": {},
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [
+        "source_invalid"
+      ],
+      "schema": 1,
+      "tool": "natsduet"
+    },
+    "divergent": {
+      "healthy": false,
+      "metrics": {
+        "pending_messages": 0,
+        "source_bytes": 24972,
+        "source_messages": 4,
+        "target_messages": 4
+      },
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [
+        "divergent_messages"
+      ],
+      "schema": 1,
+      "tool": "natsduet"
+    },
+    "expected_sequence_enforced": true,
+    "preserved_existing_prefix": true,
+    "preserved_repeated_headers": true,
+    "restart_sequence": 2,
+    "server_versions": [
+      "2.15.3",
+      "2.15.3"
+    ],
+    "stale_plan_no_writes": true,
+    "target_ahead_blocked": true,
+    "verified": {
+      "healthy": true,
+      "metrics": {
+        "pending_messages": 0,
+        "source_bytes": 24963,
+        "source_messages": 3,
+        "target_messages": 3
+      },
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [],
+      "schema": 1,
+      "tool": "natsduet"
+    },
+    "verified_empty_and_binary_payloads": true
+  },
+  "source_sha256": "d5dc7582cdb91fce0e327497faa2ab20f7e1db801f43b882eef1dd4d70d2915b"
+}
