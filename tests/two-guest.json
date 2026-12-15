@@ -2,8 +2,16 @@
   "guests": 2,
   "hosts": "Rocky Linux 9.8, separate KubeVirt workers, rootless Podman",
   "image": "docker.io/library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a",
-  "observed_at": "2026-12-14T18:30:58+00:00",
+  "observed_at": "2026-12-15T00:05:00+00:00",
   "result": {
+    "audit_without_source": {
+      "metrics": {
+        "messages": 3
+      },
+      "schema": 1,
+      "tool": "natsduet",
+      "verified": true
+    },
     "deleted_sequence": {
       "healthy": false,
       "metrics": {},
@@ -36,6 +44,7 @@
       "tool": "natsduet"
     },
     "expected_sequence_enforced": true,
+    "extra_message_rejected": true,
     "preserved_existing_prefix": true,
     "preserved_repeated_headers": true,
     "restart_sequence": 2,
@@ -43,7 +52,9 @@
       "2.15.3",
       "2.15.3"
     ],
+    "source_stopped": true,
     "stale_plan_no_writes": true,
+    "standby_gap_rejected": true,
     "target_ahead_blocked": true,
     "verified": {
       "healthy": true,
@@ -63,5 +74,6 @@
     },
     "verified_empty_and_binary_payloads": true
   },
-  "source_sha256": "d5dc7582cdb91fce0e327497faa2ab20f7e1db801f43b882eef1dd4d70d2915b"
+  "source_sha256": "1ea3db635d13eb4c504d0ce990aad9defab7897c8e530959c894846094ba013f",
+  "transport": "WireGuard"
 }

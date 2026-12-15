@@ -1,6 +1,6 @@
 # natsduet
 
-[한국어](README.ko.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
+[한국어](README.ko.md) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
 
 **Resume a small JetStream replay at the first missing sequence.**
 
@@ -63,6 +63,40 @@ Each publish includes the expected stream and last sequence. The tool
 checks the acknowledgement, then rereads the destination. An interrupted
 batch can leave a valid prefix. Stop, inspect both sides and review a
 fresh plan. There is no blind retry, deletion or automatic traffic switch.
+
+## Check a standby without the source
+
+A deleted stream can be recreated under the same name. Two streams that
+lose the same events can also agree. Version 0.2 adds `standby_sha256` to
+unblocked plans. Store this hash with the exact B URL, sequence range,
+business cutoff and time in a separate, protected log. Keep older
+checkpoints. `approval` authorizes a particular replay. `standby_sha256`
+describes B after a complete replay. Regenerate plans created with 0.1.
+
+Run the audit after copying and again during recovery. Keep publishers and
+consumers off B. You need only B's stream information and message read
+permissions, even when A is unavailable.
+
+```sh
+bin/natsduet audit "$b" --expect-sha256 "$SAVED_STANDBY_SHA256" --json
+```
+
+The checkpoint binds B's URL, stream creation time, configuration and all
+ordered messages. It uses the same sequence, subject, user header and
+payload checks as `verify`. It excludes delivery state, server process ID,
+generated publish conditions and original timestamps. A configuration
+change or recreated stream needs a fresh review.
+
+Require exit 0 and `verified: true`. A completed mismatch exits 1.
+A gap, an active consumer, an unsupported policy or a failed read can
+exit 1 without JSON. Invalid usage exits 2. Never reset the checkpoint
+to silence a mismatch. Reconcile later acknowledgements and isolate A
+before authorizing any subscriber or publisher.
+
+In the [two-host trial](tests/two-guest.json), we stopped A's JetStream
+service and verified a three-message archive over WireGuard. An extra
+event in the live test stream failed its earlier checkpoint. A missing
+middle sequence in the archive also prevented a successful audit.
 
 ## What the comparison means
 

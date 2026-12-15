@@ -17,7 +17,7 @@ def settings(seed, side):
     return [], ["-js", "-sd", "/tmp/trial"], {}
 
 
-def exercise(a, b, seed):
+def exercise(a, b, seed, *, stop_source=None):
     with contextlib.ExitStack() as cleanup:
         urls = ["nats://" + host + "/ORDERS" for host in (a, b)]
         args = [*urls, "--allow-plaintext"]
@@ -31,8 +31,8 @@ def exercise(a, b, seed):
                     client.api(
                         "CREATE",
                         {
-                            "name": "ORDERS",
-                            "subjects": ["orders.>"],
+                            "name": endpoint.stream,
+                            "subjects": [endpoint.stream.lower() + ".>"],
                             "storage": "file",
                             "num_replicas": 1,
                             "retention": "limits",
@@ -95,6 +95,7 @@ def exercise(a, b, seed):
         current = plan()
         assert current["source_sha256"] == current["target_sha256"]
         apply(current)
+        assert pending["standby_sha256"] == current["standby_sha256"]
         dst.request("orders.local", b"preserve")
         assert plan(1)["reason"] == "target_ahead"
         src.request("orders.local", b"different")
@@ -108,7 +109,39 @@ def exercise(a, b, seed):
         gap = report("check", *args, status=1)
         assert gap["reasons"] == ["source_invalid"]
         command("plan", *args, status=1)
+        assert "standby_sha256" not in rejected
+        # A second stream on these two servers holds a verified reference.
+        archive = ["nats://" + host + "/ARCHIVE" for host in (a, b)]
+        source, target = (connect(url, side) for url, side in zip(archive, "ab"))
+        for subject, data, headers in messages:
+            source.request(subject.replace("orders.", "archive."), data, headers)
+        reviewed = report("plan", *archive, "--allow-plaintext")
+        command("apply", *archive, "--allow-plaintext", "--isolated", "--approve", reviewed["approval"])
+        if stop_source:
+            stop_source()
+
+        def audit(url, p, status=0):
+            return report(
+                "audit", url, "--allow-plaintext", "--expect-sha256", p["standby_sha256"], status=status
+            )
+
+        assert not audit(urls[1], current, 1)["verified"]
+        receipt = audit(archive[1], reviewed)
+        assert receipt["verified"] and receipt["metrics"]["messages"] == len(messages)
+        assert target.api("MSG.DELETE", dict(seq=2))["success"]
+        assert not command(
+            "audit",
+            archive[1],
+            "--allow-plaintext",
+            "--expect-sha256",
+            reviewed["standby_sha256"],
+            status=1,
+        )
         return dict(
+            source_stopped=bool(stop_source),
+            audit_without_source=receipt,
+            extra_message_rejected=True,
+            standby_gap_rejected=True,
             verified=verified,
             divergent=mismatch,
             deleted_sequence=gap,
@@ -127,5 +160,6 @@ if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("do not run with optimized Python")
     seed = secrets.token_hex(24)
-    with instance(*settings(seed, "a")) as a, instance(*settings(seed, "b")) as b:
-        print(json.dumps(exercise(a, b, seed), sort_keys=True))
+    with instance(*settings(seed, "b")) as b, contextlib.ExitStack() as source:
+        a = source.enter_context(instance(*settings(seed, "a")))
+        print(json.dumps(exercise(a, b, seed, stop_source=source.close), sort_keys=True))

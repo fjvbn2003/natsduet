@@ -83,7 +83,7 @@ class Peer(socketserver.StreamRequestHandler):
             state.update(s.overrides)
             if s.moving and s.probes > 1:
                 state["last_seq"] += 1
-            return dict(config=s.config, created="2026-01-01T00:00:00Z", state=state)
+            return dict(config=s.config, created=s.created, state=state)
         if subject == b"$JS.API.STREAM.MSG.GET.ORDERS":
             seq = json.loads(payload)["seq"]
             s.reads.append(seq)
@@ -116,6 +116,7 @@ class Streams(unittest.TestCase):
     def start(self):
         s = Server(("127.0.0.1", 0), Peer)
         s.ident = "N" + secrets.token_hex(26)
+        s.created = "2026-01-01T00:00:00Z"
         s.url = "nats://127.0.0.1:%d/ORDERS" % s.server_address[1]
         s.max_payload = 1 << 20
         s.config = dict(
@@ -332,3 +333,75 @@ class Streams(unittest.TestCase):
         ):
             command("plan", url, self.b.url, status=2)
         self.assertEqual(self.a.publishes + self.b.publishes, [])
+
+    def test_offline_standby_audit_binds_sequence_payload_subject_and_headers(self):
+        p = self.plan()
+        digest = p["standby_sha256"]
+        self.assertNotEqual(digest, p["approval"])
+        self.assertNotEqual(digest, p["source_sha256"])
+        self.apply(p["approval"])
+        self.assertEqual(self.plan()["standby_sha256"], digest)
+        before = (self.a.probes, len(self.a.connect), len(self.b.publishes))
+
+        def inspect(status=0):
+            return report(
+                "audit",
+                self.b.url,
+                "--expect-sha256",
+                digest,
+                status=status,
+                env={"NATSDUET_A_PASSWORD": "incomplete"},
+            )
+
+        receipt = inspect()
+        self.assertTrue(receipt["verified"])
+        self.assertEqual(receipt["metrics"], dict(messages=3))
+        self.assertNotIn("private", json.dumps(receipt))
+        self.assertNotIn("orders", json.dumps(receipt))
+        first = self.b.events[0]
+        for suspect in (
+            event(1, b"private payloaD", headers=TRACE),
+            event(1, b"private payload", subject="orders.deletion", headers=TRACE),
+            event(1, b"private payload", headers=TRACE.replace(b"second", b"third")),
+            event(1, b"private payload", headers=TRACE.replace(b"second", b"first")),
+        ):
+            self.b.events[0] = suspect
+            self.assertFalse(inspect(1)["verified"])
+        self.b.events[0] = first
+        self.b.config["description"] = "replacement"
+        self.assertFalse(inspect(1)["verified"])
+        self.b.config.pop("description")
+        self.b.created = "2027-01-01T00:00:00Z"
+        self.assertFalse(inspect(1)["verified"])
+        self.b.created = "2026-01-01T00:00:00Z"
+        self.assertTrue(inspect()["verified"])
+        self.b.events.append(event(4))
+        self.assertFalse(inspect(1)["verified"])
+        self.b.events.clear()
+        self.assertFalse(inspect(1)["verified"])
+        self.assertEqual(before, (self.a.probes, len(self.a.connect), len(self.b.publishes)))
+
+    def test_audit_refuses_consumers_gaps_and_a_different_instance(self):
+        p = self.plan()
+        self.apply(p["approval"])
+        digest = p["standby_sha256"]
+        self.b.overrides = dict(consumer_count=1)
+        self.assertEqual(command("audit", self.b.url, "--expect-sha256", digest, status=1), "")
+        self.b.overrides = dict(num_deleted=1)
+        self.assertEqual(command("audit", self.b.url, "--expect-sha256", digest, status=1), "")
+        other = self.start()
+        other.events = self.b.events[:]
+        self.assertFalse(report("audit", other.url, "--expect-sha256", digest, status=1)["verified"])
+        for invalid in ("", "a" * 63, "a" * 65, "x" * 64):
+            command("audit", self.b.url, "--expect-sha256", invalid, status=2)
+
+    def test_pair_equality_can_hide_deleted_messages(self):
+        p = self.plan()
+        self.b.events = [event(1)]
+        self.assertNotIn("standby_sha256", self.plan(1))
+        self.a.events.clear()
+        self.b.events.clear()
+        command("verify", *self.args)
+        self.assertFalse(
+            report("audit", self.b.url, "--expect-sha256", p["standby_sha256"], status=1)["verified"]
+        )

@@ -1,6 +1,6 @@
 # natsduet
 
-[English](README.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [두 VM 실험](tests/two-guest.json) · [기여 가이드](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md) · [보안 신고](SECURITY.md)
+[English](README.md) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet&lang=ko) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [두 VM 실험](tests/two-guest.json) · [기여 가이드](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md) · [보안 신고](SECURITY.md)
 
 **JetStream 메시지 전체를 대조하고 빠진 뒷부분만 순서대로 재생합니다.**
 
@@ -60,6 +60,37 @@ bin/natsduet check "$a" "$b" --prometheus
 메시지마다 대상 스트림과 직전 순서 번호를 조건으로 지정하고 서버 응답과
 실제 저장 결과를 대조합니다. 도중에 연결이 끊기면 일부만 저장됐을 수 있습니다.
 양쪽을 살펴보고 새 계획을 검토하세요. 자동 재시도, 삭제, 트래픽 자동 전환은 없습니다.
+
+## 원본 없이 B 검사하기
+
+스트림을 삭제하고 같은 이름으로 다시 만들 수 있습니다. 양쪽에서 같은 이벤트가
+사라져도 두 스트림이 일치할 수 있습니다. 0.2부터 차단되지 않은 계획에는
+`standby_sha256`이 표시됩니다. B 주소, 순서 범위, 업무 마감 기록, 시각과 함께
+별도로 보호되는 곳에 보관하고 이전 기준도 유지하세요. `approval`은 특정 재생을
+승인하는 값이고 `standby_sha256`은 재생 완료 후 B의 예상 상태를 나타냅니다.
+0.1에서 만든 계획은 새로 검토하세요.
+
+복사 직후와 장애 복구 시에 아래 검사를 실행합니다. B에는 발행자와 소비자가
+없어야 합니다. A가 중단돼도 B의 스트림 정보 조회와 메시지 읽기 권한만으로 검사합니다.
+
+```sh
+bin/natsduet audit "$b" --expect-sha256 "$SAVED_STANDBY_SHA256" --json
+```
+
+B 주소, 스트림 생성 시각과 설정, 순서가 있는 메시지 전체를 확인합니다.
+`verify`와 같은 방식으로 순서, 주제, 사용자 헤더, 본문을 대조합니다.
+전달 상태, 서버 프로세스 ID, 도구가 붙인 발행 조건과 원래 시각은 제외합니다.
+설정을 변경하거나 스트림을 다시 만들었다면 새로 검토합니다.
+
+종료 코드 0과 `verified: true`를 모두 확인하세요. 불일치는 1입니다.
+중간 누락, 활성 소비자, 지원하지 않는 정책이나 읽기 오류는 JSON 없이 1로
+끝날 수 있습니다. 잘못된 사용은 2입니다. 불일치를 없애기 위해 기준을
+초기화하지 마세요. 이후 성공 요청을 대조하고 A 격리를 확인한 뒤 운영자가
+구독과 발행을 승인합니다.
+
+[두 VM 실험](tests/two-guest.json)에서는 A의 JetStream을 정지하고
+WireGuard를 통해 B의 메시지 3개를 검증했습니다. 기존 시험 스트림에
+추가된 메시지 한 개와 보관용 스트림의 중간 누락을 각각 감지했습니다.
 
 ## 검증 범위
 
