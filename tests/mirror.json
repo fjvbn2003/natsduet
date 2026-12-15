@@ -1,0 +1,56 @@
+{
+  "date_utc": "2026-12-15",
+  "observed": {
+    "Ubuntu-amd64": {
+      "before_first_approval": 0,
+      "blocked_reason": "source_invalid",
+      "image": "docker.io/library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a",
+      "mirror_on_source_host": true,
+      "mirror_verified": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "resumed_at": 3,
+      "schema": 1,
+      "server": "2.15.3",
+      "source_gap": 2,
+      "source_last": 4,
+      "standby_verified": [
+        1,
+        2,
+        3
+      ]
+    },
+    "macOS-arm64": {
+      "before_first_approval": 0,
+      "blocked_reason": "source_invalid",
+      "image": "docker.io/library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a",
+      "mirror_on_source_host": true,
+      "mirror_verified": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "resumed_at": 3,
+      "schema": 1,
+      "server": "2.15.3",
+      "source_gap": 2,
+      "source_last": 4,
+      "standby_verified": [
+        1,
+        2,
+        3
+      ]
+    }
+  },
+  "schema": 1,
+  "sha256": {
+    "bin/natsduet": "1ea3db635d13eb4c504d0ce990aad9defab7897c8e530959c894846094ba013f",
+    "tests/compare_mirror.py": "5a6edb2e83d6018adc29e5bd0d9e487e5f6fa30e236e93e14acb27219f1036e5",
+    "tests/integration.py": "0b660093b9b7244194ffbe4e02adf8cb675a66a64717ee13f9a8ddff5cb85951",
+    "tests/runtime.py": "3258a3bb7effb14cbe9c3deb6bd06b48987824c8dd3e5a9a4ee6c9dab4181c05"
+  }
+}

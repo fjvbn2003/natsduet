@@ -13,6 +13,30 @@ destination. A different message at 37 blocks the whole batch.
 macOS. It speaks the [NATS client protocol](https://docs.nats.io/reference/protocols/client)
 and JetStream API directly. It has no background process or automatic promotion.
 
+## A continuous mirror or a reviewed replay?
+
+Use a [JetStream mirror](https://docs.nats.io/nats-concepts/jetstream/source_and_mirror)
+for a read-only stream that follows its source. Use natsduet for a bounded
+append to an independent stream after inspecting the exact prefix.
+A gap in A prevents the replay even if B already holds the missing message.
+
+We put a local mirror next to ORDERS on server A and a separate ORDERS
+stream on B. Both received the same first three messages. We then deleted
+sequence 2 from A and published sequence 4. On NATS 2.15.3 we read back
+each sequence, subject and payload below.
+
+| Step | Local mirror on A | Independent stream on B |
+| --- | --- | --- |
+| Publish 1 and 2, no approval yet | 1, 2 | Empty |
+| Approve 1 and 2, publish 3 | 1, 2, 3 | 1, 2 |
+| Approve sequence 3 | 1, 2, 3 | 1, 2, 3 |
+| Delete 2 at source, publish 4 | 1, 2, 3, 4 | 1, 2, 3 and `source_invalid` |
+
+The local mirror had already received 2. This does not test a new mirror
+starting after deletion, a cross-domain network failure or consumer state.
+Run `make compare` on a disposable host.
+[Source](tests/compare_mirror.py) · [Observed versions and results](tests/mirror.json).
+
 ## Try the interruption drill
 
 ```sh
