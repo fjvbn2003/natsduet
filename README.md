@@ -1,6 +1,6 @@
 # natsduet
 
-[한국어](README.ko.md) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [Two-VM drill](tests/two-guest.json) · [Contribute](CONTRIBUTING.md) · [Branches](BRANCHING.md) · [Security](SECURITY.md)
+[한국어](README.ko.md) · [Try locally](#resume-a-three-message-replay) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet) · [Wiki](https://github.com/fjvbn2003/natsduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml)
 
 **Resume a small JetStream replay at the first missing sequence.**
 
@@ -12,6 +12,29 @@ destination. A different message at 37 blocks the whole batch.
 [bin/natsduet](bin/natsduet) is a single Python 3.9+ file for Linux and
 macOS. It speaks the [NATS client protocol](https://docs.nats.io/reference/protocols/client)
 and JetStream API directly. It has no background process or automatic promotion.
+
+## Resume a three-message replay
+
+On `main`, choose **Code → Download ZIP** and open the extracted `natsduet-main` directory. From a clone, use the root of the same branch.
+
+Test the real client against two loopback JetStream fixtures at a time. Each trial starts a fresh pair. No container or account is needed.
+
+```sh
+python3 -B tests/demo.py
+```
+
+Expected output
+
+```text
+Two separate trials on local JetStream fixtures.
+Different first message. Plan blocked, 0 published.
+Matching first message. Published 2 more, verified 3.
+A fresh plan found 0 messages pending.
+```
+
+A difference in the first message blocks the replay. Preserve the divergent stream. Only the second trial has a matching prefix.
+
+[See the experiment and alternatives](https://fjvbn2003.github.io/duet-lab/cases/natsduet.html) · [Two-VM drill](tests/two-guest.json)
 
 ## A continuous mirror or a reviewed replay?
 
@@ -152,3 +175,7 @@ middle sequence in the archive also prevented a successful audit.
 - `check --json` and `check --prometheus` expose aggregate counts without
   subjects, payloads or credentials. Exit 0 means success, 1 means drift
   or a failed operation and 2 indicates invalid input.
+
+Use `main` for the local example. The [pre-release kit](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.1) contains an earlier snapshot with its own instructions.
+
+[Install and roll back](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.md) · [Report a problem or share a trial](https://github.com/fjvbn2003/natsduet/issues/new/choose) · [Branches](BRANCHING.md) · [Security](SECURITY.md)

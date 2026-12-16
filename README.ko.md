@@ -1,6 +1,6 @@
 # natsduet
 
-[English](README.md) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet&lang=ko) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml) · [두 VM 실험](tests/two-guest.json) · [기여 가이드](CONTRIBUTING.ko.md) · [브랜치 전략](BRANCHING.md) · [보안 신고](SECURITY.md)
+[English](README.md) · [로컬 실습](#메시지-세-건-중-빠진-부분만-재생하기) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet&lang=ko) · [Wiki](https://github.com/fjvbn2003/natsduet/wiki) · [기여 가이드](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml)
 
 **JetStream 메시지 전체를 대조하고 빠진 뒷부분만 순서대로 재생합니다.**
 
@@ -11,6 +11,29 @@
 [bin/natsduet](bin/natsduet)은 Linux와 macOS용 Python 3.9 이상 단일 파일입니다.
 표준 라이브러리로 [NATS 프로토콜](https://docs.nats.io/reference/protocols/client)과
 JetStream API를 사용합니다. 상주 프로세스와 자동 승격 기능은 없습니다.
+
+## 메시지 세 건 중 빠진 부분만 재생하기
+
+이 저장소의 `main`에서 **Code → Download ZIP**을 선택하세요. 압축을 풀고 `natsduet-main` 폴더에서 실행합니다. 이미 복제했다면 같은 브랜치의 최상위 폴더를 사용하세요.
+
+로컬 JetStream 모의 서버 두 대와 실제 클라이언트를 사용합니다. 두 번째 실험은 새 서버 쌍에서 시작합니다. 컨테이너나 실제 계정은 필요 없습니다.
+
+```sh
+python3 -B tests/demo.py --lang ko
+```
+
+예상 출력
+
+```text
+로컬 JetStream 모의 서버에서 두 상황을 따로 시험했습니다.
+첫 메시지가 다릅니다. 계획 거부, 발행 0건.
+첫 메시지가 같습니다. 추가 발행 2건, 검증 3건.
+다시 계획을 세우니 남은 메시지가 0건입니다.
+```
+
+첫 메시지가 다르면 발행을 멈추고 양쪽 기록을 보존하세요. 두 번째 실험에서만 앞부분이 일치합니다.
+
+[실험 결과와 다른 방식 비교](https://fjvbn2003.github.io/duet-lab/cases/ko/natsduet.html) · [두 VM 실험](tests/two-guest.json)
 
 ## 상시 미러와 검토 후 재생 중 무엇을 쓸까요?
 
@@ -139,3 +162,7 @@ WireGuard를 통해 B의 메시지 3개를 검증했습니다. 기존 시험 스
   `--allow-plaintext`로 허용합니다.
 - `check --json`과 `check --prometheus`는 subject와 본문, 자격 증명을 제외한
   집계값을 출력합니다. 종료 코드 0은 성공, 1은 차이 또는 실행 오류, 2는 입력 오류입니다.
+
+위 실습은 `main` 기준입니다. [사전 릴리스 묶음](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.1)은 별도 안내가 포함된 이전 버전입니다.
+
+[설치와 롤백](https://github.com/fjvbn2003/duet-lab/blob/main/docs/deployment.ko.md) · [문제 제보와 시험 결과 공유](https://github.com/fjvbn2003/natsduet/issues/new/choose) · [브랜치 전략](BRANCHING.md) · [보안 신고](SECURITY.md)

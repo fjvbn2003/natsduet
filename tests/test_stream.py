@@ -112,41 +112,42 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-class Streams(unittest.TestCase):
-    def start(self):
-        s = Server(("127.0.0.1", 0), Peer)
-        s.ident = "N" + secrets.token_hex(26)
-        s.created = "2026-01-01T00:00:00Z"
-        s.url = "nats://127.0.0.1:%d/ORDERS" % s.server_address[1]
-        s.max_payload = 1 << 20
-        s.config = dict(
-            name=STREAM,
-            subjects=["orders.>"],
-            retention="limits",
-            storage="file",
-            num_replicas=1,
-            max_msgs=-1,
-            max_bytes=-1,
-            max_msgs_per_subject=-1,
-            max_msg_size=-1,
-            max_age=0,
-            discard="old",
-        )
-        s.overrides = {}
-        s.events = []
-        s.ack = ""
-        s.probes = 0
-        s.reads = []
-        s.connect = []
-        s.publishes = []
-        s.moving = s.tls_required = s.bad_sid = s.long_reply = False
-        self.addCleanup(s.server_close)
-        self.addCleanup(s.shutdown)
-        threading.Thread(target=s.serve_forever, args=(0.01,), daemon=True).start()
-        return s
+def start_peer(on_cleanup):
+    s = Server(("127.0.0.1", 0), Peer)
+    s.ident = "N" + secrets.token_hex(26)
+    s.created = "2026-01-01T00:00:00Z"
+    s.url = "nats://127.0.0.1:%d/ORDERS" % s.server_address[1]
+    s.max_payload = 1 << 20
+    s.config = dict(
+        name=STREAM,
+        subjects=["orders.>"],
+        retention="limits",
+        storage="file",
+        num_replicas=1,
+        max_msgs=-1,
+        max_bytes=-1,
+        max_msgs_per_subject=-1,
+        max_msg_size=-1,
+        max_age=0,
+        discard="old",
+    )
+    s.overrides = {}
+    s.events = []
+    s.ack = ""
+    s.probes = 0
+    s.reads = []
+    s.connect = []
+    s.publishes = []
+    s.moving = s.tls_required = s.bad_sid = s.long_reply = False
+    on_cleanup(s.server_close)
+    threading.Thread(target=s.serve_forever, args=(0.01,), daemon=True).start()
+    on_cleanup(s.shutdown)
+    return s
 
+
+class Streams(unittest.TestCase):
     def setUp(self):
-        self.a, self.b = self.start(), self.start()
+        self.a, self.b = start_peer(self.addCleanup), start_peer(self.addCleanup)
         self.a.events = [
             event(1, b"private payload", headers=TRACE),
             event(2, b""),
@@ -389,7 +390,7 @@ class Streams(unittest.TestCase):
         self.assertEqual(command("audit", self.b.url, "--expect-sha256", digest, status=1), "")
         self.b.overrides = dict(num_deleted=1)
         self.assertEqual(command("audit", self.b.url, "--expect-sha256", digest, status=1), "")
-        other = self.start()
+        other = start_peer(self.addCleanup)
         other.events = self.b.events[:]
         self.assertFalse(report("audit", other.url, "--expect-sha256", digest, status=1)["verified"])
         for invalid in ("", "a" * 63, "a" * 65, "x" * 64):
