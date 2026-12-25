@@ -566,15 +566,26 @@ class Snapshot:
         )
 
 
-def checkpoint(snapshot, digests):
-    # The server process may restart. Pin the destination stream's URL,
-    # creation timestamp, configuration and all ordered message digests.
+def stored_config(config):
+    # Leave out what the running server adds to every reply: its own version,
+    # its API level and the settings it knows that are unset.
+    metadata = config.get("metadata")
+    if isinstance(metadata, dict):
+        metadata = {k: v for k, v in metadata.items() if k not in ("_nats.ver", "_nats.level")}
+    return {k: v for k, v in dict(config, metadata=metadata).items() if v}
+
+
+def checkpoint(snapshot, digests, legacy=False):
+    # The server process may restart or be upgraded. Pin the destination
+    # stream's URL, creation timestamp, configuration and all ordered message
+    # digests. Earlier copies used the legacy form, with the reply as received.
+    config = snapshot.state["config"]
     return approval(
         [
-            "natsduet-standby-v1",
+            "natsduet-standby-v1" if legacy else "natsduet-standby-v2",
             snapshot.client.ep.url,
             snapshot.state["created"],
-            snapshot.state["config"],
+            config if legacy else stored_config(config),
             digests,
         ]
     )
@@ -583,7 +594,10 @@ def checkpoint(snapshot, digests):
 def audit(args, target):
     with contextlib.ExitStack() as cleanup:
         b = Snapshot(Client(target, cleanup))
-        return report_audit(args, checkpoint(b, b.digests), messages=len(b.messages))
+        actual = checkpoint(b, b.digests)
+        if args.expect_sha256 == checkpoint(b, b.digests, legacy=True):
+            actual = args.expect_sha256
+        return report_audit(args, actual, messages=len(b.messages))
 
 
 def compare(a, b):
@@ -602,6 +616,10 @@ def batch(a, b):
     target = b.client
     max_size = b.state["config"].get("max_msg_size")
     need(type(max_size) is int and (max_size == -1 or max_size > 0), "invalid target message limit")
+    need(
+        len(b.messages) >= len(a.messages) or not b.state["config"].get("no_ack"),
+        "target stream has no_ack enabled. Disable it so each publish can be confirmed",
+    )
     size_limit = min(target.max_payload, max_size) if max_size > 0 else target.max_payload
     result = []
     total = b.bytes

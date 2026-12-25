@@ -7,6 +7,15 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- `audit` no longer fails on unchanged data after an upgrade of the NATS server
+  on B. `standby_sha256` now leaves out the `_nats.ver` and `_nats.level` entries
+  that the running server adds to every reply, and settings that are unset.
+  **The value changes.** `audit` still accepts values saved by earlier copies,
+  but those match only until B runs another NATS version. Before that upgrade,
+  run `plan` with the new natsduet, check the pair and save the new value.
+  `approval` changes too, so review pending plans again.
+- Refuse a replay when the target stream has `no_ack` enabled. `plan` used to
+  approve it, and `apply` then published one message and waited until `--timeout`.
 - `tests/demo.py` runs a short local example with synthetic data, in English
   or Korean. The offline tests check its command and output against both READMEs.
 - `make compare` runs approved replay beside a JetStream mirror after a source

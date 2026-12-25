@@ -77,7 +77,8 @@ a deleted sequence. [Two-host results on NATS 2.15.3](tests/two-guest.json).
 
 1. Freeze publishers on A and isolate B. Use two independent servers
    with existing file streams, one replica each, limits retention and
-   identical, scoped subjects. Keep B free of other writers, consumers,
+   identical, scoped subjects. B's stream must send acknowledgements, so
+   leave `no_ack` off. Keep B free of other writers, consumers,
    ordinary subscribers, service handlers, subject mappings, bridges
    and exports. A replay publishes **live messages** to their original
    subjects. A subscriber could repeat a payment or a notification.
@@ -131,8 +132,16 @@ bin/natsduet audit "$b" --expect-sha256 "$SAVED_STANDBY_SHA256" --json
 The checkpoint binds B's URL, stream creation time, configuration and all
 ordered messages. It uses the same sequence, subject, user header and
 payload checks as `verify`. It excludes delivery state, server process ID,
-generated publish conditions and original timestamps. A configuration
-change or recreated stream needs a fresh review.
+NATS server version, generated publish conditions and original timestamps.
+A configuration change or recreated stream needs a fresh review.
+
+Values saved with an earlier copy of natsduet, including the one in the
+v0.1.0-rc.2 offline kit, also cover the NATS version of B. `audit` still
+accepts them, but reports a mismatch once B runs another NATS version.
+Before upgrading NATS on B, run `plan` with the current natsduet, check that
+the pair matches and save the new `standby_sha256`. If B is already upgraded,
+do this while A is available. A setting that a newer NATS release turns on
+by default still counts as a configuration change.
 
 Require exit 0 and `verified: true`. A completed mismatch exits 1.
 A gap, an active consumer, an unsupported policy or a failed read can

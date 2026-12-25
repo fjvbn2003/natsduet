@@ -23,7 +23,7 @@ def exercise(a, b, seed, *, stop_source=None):
         args = [*urls, "--allow-plaintext"]
         config = SimpleNamespace(allow_plaintext=True, tls_first=False, timeout=6)
 
-        def connect(raw, side):
+        def connect(raw, side, **extra):
             endpoint = api["Endpoint"](raw, side, config, None)
             for _ in range(100):
                 try:
@@ -36,6 +36,7 @@ def exercise(a, b, seed, *, stop_source=None):
                             "storage": "file",
                             "num_replicas": 1,
                             "retention": "limits",
+                            **extra,
                         },
                     )
                     return client
@@ -117,6 +118,12 @@ def exercise(a, b, seed, *, stop_source=None):
             source.request(subject.replace("orders.", "archive."), data, headers)
         reviewed = report("plan", *archive, "--allow-plaintext")
         command("apply", *archive, "--allow-plaintext", "--isolated", "--approve", reviewed["approval"])
+        # Without acknowledgements a replay cannot be confirmed.
+        silent = ["nats://" + host + "/SILENT" for host in (a, b)]
+        unheard = connect(silent[0], "a"), connect(silent[1], "b", no_ack=True)
+        unheard[0].request("silent.one", b"1")
+        command("plan", *silent, "--allow-plaintext", status=1)
+        assert unheard[1].api("INFO")["state"]["messages"] == 0
         if stop_source:
             stop_source()
 
@@ -142,6 +149,7 @@ def exercise(a, b, seed, *, stop_source=None):
             audit_without_source=receipt,
             extra_message_rejected=True,
             standby_gap_rejected=True,
+            target_without_acknowledgements_rejected=True,
             verified=verified,
             divergent=mismatch,
             deleted_sequence=gap,

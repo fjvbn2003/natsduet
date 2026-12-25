@@ -1,13 +1,16 @@
 """A pair of in-process NATS servers, including protocol and write races."""
 
 import base64
+import contextlib
 import json
+import runpy
 import secrets
 import socketserver
 import threading
 import unittest
+from types import SimpleNamespace
 
-from runtime import command, report
+from runtime import TOOL, command, report
 
 STREAM = "ORDERS"
 TRACE = b"NATS/1.0\r\nX-Trace: first\r\nX-Trace: second\r\n\r\n"
@@ -381,6 +384,65 @@ class Streams(unittest.TestCase):
         self.b.events.clear()
         self.assertFalse(inspect(1)["verified"])
         self.assertEqual(before, (self.a.probes, len(self.a.connect), len(self.b.publishes)))
+
+    def audit(self, digest, status=0):
+        return report("audit", self.b.url, "--expect-sha256", digest, status=status)["verified"]
+
+    def test_checkpoint_survives_a_server_upgrade_but_not_a_changed_setting(self):
+        def running(version, level, **more):
+            # The server puts its own version in every reply and lists each
+            # setting it knows, including those left unset.
+            meta = {"_nats.ver": version, "_nats.level": level, "_nats.req.level": "0", "team": "ops"}
+            return dict(initial, metadata=meta, **more)
+
+        initial = self.b.config
+        self.b.config = running("2.15.3", "5")
+        p = self.plan()
+        self.apply(p["approval"])
+        digest = p["standby_sha256"]
+        self.assertTrue(self.audit(digest))
+        self.b.config = running("2.16.0", "6", new_flag=False, new_limits={}, new_count=0)
+        self.assertTrue(self.audit(digest))
+        self.assertEqual(self.plan()["standby_sha256"], digest)
+        for change in (dict(new_flag=True), dict(deny_delete=True), dict(duplicate_window=1)):
+            self.b.config = running("2.16.0", "6", **change)
+            with self.subTest(change=change):
+                self.assertFalse(self.audit(digest, 1))
+        for field in ("team", "_nats.req.level"):
+            self.b.config = running("2.16.0", "6")
+            self.b.config["metadata"][field] = "2"
+            with self.subTest(field=field):
+                self.assertFalse(self.audit(digest, 1))
+
+    def test_audit_accepts_a_checkpoint_saved_before_the_format_changed(self):
+        self.b.config["metadata"] = {"_nats.ver": "2.15.3", "_nats.level": "5"}
+        p = self.plan()
+        self.apply(p["approval"])
+        api = runpy.run_path(str(TOOL))
+        with contextlib.ExitStack() as cleanup:
+            limits = SimpleNamespace(
+                allow_plaintext=True, tls_first=False, timeout=5, max_messages=9, max_bytes=999
+            )
+            endpoint = api["Endpoint"](self.b.url, "b", limits, None)
+            digests = api["Snapshot"](api["Client"](endpoint, cleanup)).digests
+        # The recipe used by earlier copies, with the configuration as received.
+        saved = ["natsduet-standby-v1", self.b.url, self.b.created, self.b.config, digests]
+        saved = api["approval"](saved)
+        self.assertNotEqual(saved, p["standby_sha256"])
+        self.assertTrue(self.audit(saved))
+        self.b.config["description"] = "changed"
+        self.assertFalse(self.audit(saved, 1))
+
+    def test_target_without_acknowledgements_is_refused_before_any_publish(self):
+        self.b.config["no_ack"] = True
+        with self.assertRaisesRegex(RuntimeError, "no_ack"):
+            self.plan()
+        self.apply("0" * 64, 1)
+        self.assertEqual(self.b.publishes, [])
+        # Reading a complete copy does not depend on acknowledgements.
+        self.b.events = self.a.events[:]
+        self.assertTrue(report("check", *self.args)["healthy"])
+        self.assertTrue(self.audit(self.plan()["standby_sha256"]))
 
     def test_audit_refuses_consumers_gaps_and_a_different_instance(self):
         p = self.plan()
