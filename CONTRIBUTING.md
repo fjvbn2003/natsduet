@@ -2,8 +2,41 @@
 
 [한국어](CONTRIBUTING.ko.md) · [Branches and releases](BRANCHING.md) · [Security](SECURITY.md)
 
-A useful first contribution can be a failing test, clearer example,
-translation or a brief account of a restore drill. Test missing sequence numbers and message headers.
+There are no pending messages. Is it safe to start consumers on B?
+Read [message four](https://fjvbn2003.github.io/duet-lab/cases/natsduet.html#ubuntu)
+on both servers before you decide.
+
+## Which message should replay start with?
+
+Run the [stream tests](tests/test_stream.py) with Python 3.9+ on Linux or
+macOS. They run without a NATS server.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_stream.py -k test_divergent_prefix -k test_repeated_headers
+```
+
+If an earlier message differs or B is ahead, the list of `publishes`
+must stay empty. For a valid prefix, check that the copy retains repeated
+header values and the message ID.
+
+## Read sequence 4 in JetStream
+
+The [runtime helper](tests/runtime.py) starts two local NATS servers on
+temporary loopback ports. Docker may pull the pinned image on the first run.
+For local Podman, replace `docker` with `podman`.
+
+```sh
+RUNTIME=docker make integration
+```
+
+Follow the [publish order](tests/integration.py). After three matching messages,
+send `preserve` to B first. That produces `target_ahead`. Sending `different`
+to A brings both counts to four while leaving different payloads.
+
+Open `divergent` in the last JSON line. The metrics show `pending_messages`
+at zero, yet `healthy` is `false` with reason `divergent_messages`.
+The test republishes the three matching payloads on archive subjects. Check that
+`audit_without_source.metrics.messages` is 3.
 
 ## Start with a small reproduction
 
@@ -11,13 +44,13 @@ translation or a brief account of a restore drill. Test missing sequence numbers
    Include the command, versions, expected behavior and the smallest
    synthetic fixture that demonstrates the problem.
 2. Fork the project and create a short-lived branch from current `main`.
-3. Run the offline checks below, add a failing regression and run them again
-   after the fix. Exercise the changed behavior on a disposable host.
+3. For a bug, show the failing case before the fix and run the full checks
+   after the change.
 4. Open a focused pull request against `main`. Describe the risk to existing
    data, test output, compatibility and how an operator can roll back.
    Drafts are welcome for early feedback.
 
-### Offline
+### Other local tests
 
 ```sh
 make lint test
@@ -27,16 +60,6 @@ make lint test
 checks what readers see in [English](README.md) and [Korean](README.ko.md).
 If behavior changes, run `python3 -B tests/demo.py` and `python3 -B tests/demo.py --lang ko`.
 Explain the new result in both guides. Keep real addresses and credentials out of examples.
-
-### Small live test
-
-Use a clean test account and a separate host. Integration scripts can
-create and remove containers, networks, volumes or local fixtures with
-reserved names. Keep production credentials and data off this host.
-
-```sh
-make integration
-```
 
 ## Safety and review
 
