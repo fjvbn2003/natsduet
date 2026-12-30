@@ -1,6 +1,6 @@
 # natsduet
 
-[한국어](README.ko.md) · [Try locally](#resume-a-three-message-replay) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet) · [Wiki](https://github.com/fjvbn2003/natsduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml)
+[한국어](README.ko.md) · [Illustrated drill](#two-mirrors-at-zero-lag) · [Try locally](#resume-a-three-message-replay) · [Interactive drill](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet) · [Wiki](https://github.com/fjvbn2003/natsduet/wiki) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml)
 
 **Resume a small JetStream replay at the first missing sequence.**
 
@@ -35,6 +35,14 @@ A fresh plan found 0 messages pending.
 A difference in the first message blocks the replay. Preserve the divergent stream. Only the second trial has a matching prefix.
 
 [See the experiment and alternatives](https://fjvbn2003.github.io/duet-lab/cases/natsduet.html) · [Two-VM drill](tests/two-guest.json)
+
+### Two mirrors at zero lag
+
+[![The source has sequences 1, 3, 5 and 6. An existing mirror reports zero lag and still contains sequence 2.](docs/recovery.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=natsduet&lang=en&step=1)
+
+The local example starts with three consecutive messages. Here we deleted 2 and 4 on A while the mirror was down. The existing mirror retained 2. A new one never saw it. Compare sequence numbers and payloads before restarting consumers.
+
+[Interactive walkthrough](https://fjvbn2003.github.io/duet-lab/flow.html?tool=natsduet&lang=en&step=1) · [Watch the GIF](https://fjvbn2003.github.io/duet-lab/animations/natsduet.gif) · [Recovery checklist](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions)
 
 ## A continuous mirror or a reviewed replay?
 

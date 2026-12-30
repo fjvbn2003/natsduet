@@ -1,6 +1,6 @@
 # natsduet
 
-[English](README.md) · [로컬 실습](#메시지-세-건-중-빠진-부분만-재생하기) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet&lang=ko) · [Wiki](https://github.com/fjvbn2003/natsduet/wiki) · [기여 가이드](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml)
+[English](README.md) · [그림으로 보기](#지연이-0인-미러-두-개의-차이) · [로컬 실습](#메시지-세-건-중-빠진-부분만-재생하기) · [실패·복구 데모](https://fjvbn2003.github.io/duet-lab/tools.html?tool=natsduet&lang=ko) · [Wiki](https://github.com/fjvbn2003/natsduet/wiki) · [기여 가이드](CONTRIBUTING.ko.md) · [보안 제보](SECURITY.md) · [CI](https://github.com/fjvbn2003/natsduet/actions/workflows/ci.yml)
 
 **JetStream 메시지 전체를 대조하고 빠진 뒷부분만 순서대로 재생합니다.**
 
@@ -34,6 +34,14 @@ python3 -B tests/demo.py --lang ko
 첫 메시지가 다르면 발행을 멈추고 양쪽 기록을 보존하세요. 두 번째 실험에서만 앞부분이 일치합니다.
 
 [실험 결과와 다른 방식 비교](https://fjvbn2003.github.io/duet-lab/cases/ko/natsduet.html) · [두 VM 실험](tests/two-guest.json)
+
+### 지연이 0인 미러 두 개의 차이
+
+[![원본 순번은 1, 3, 5, 6입니다. 지연이 0인 기존 미러에는 2번도 남아 있습니다.](docs/recovery.ko.svg)](https://fjvbn2003.github.io/duet-lab/flow.html?tool=natsduet&lang=ko&step=1)
+
+로컬 실습에서는 메시지 세 건이 순서대로 이어집니다. 아래 실험에서는 미러가 멈춘 사이에 A에서 2번과 4번을 지웠습니다. 기존 미러에는 2번이 남았고 새 미러에는 없었습니다. 소비자를 다시 시작하기 전에 양쪽 순번과 본문을 대조하세요.
+
+[직접 조작하기](https://fjvbn2003.github.io/duet-lab/flow.html?tool=natsduet&lang=ko&step=1) · [짧은 GIF 보기](https://fjvbn2003.github.io/duet-lab/animations/natsduet.ko.gif) · [복구 전 확인 순서](https://github.com/fjvbn2003/duet-lab/wiki/Recovery-decisions-KO)
 
 ## 상시 미러와 검토 후 재생 중 무엇을 쓸까요?
 
