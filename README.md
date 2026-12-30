@@ -162,6 +162,10 @@ service and verified a three-message archive over WireGuard. An extra
 event in the live test stream failed its earlier checkpoint. A missing
 middle sequence in the archive also prevented a successful audit.
 
+The [Ubuntu run](tests/ubuntu/two-guest.json) caught a mismatch with **four
+messages on each side** and `pending_messages` at zero. The check reported
+`divergent_messages`. Counting messages alone would have missed it.
+
 ## What the comparison means
 
 | Observation | Action |
@@ -193,7 +197,7 @@ middle sequence in the archive also prevented a successful audit.
   subjects, payloads or credentials. Exit 0 means success, 1 means drift
   or a failed operation and 2 indicates invalid input.
 
-Use `main` for the local example. The [v0.1.0-rc.2 offline kit](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2) ships this client with its own instructions.
+Use `main` for the local example. The [v0.1.0-rc.2 offline kit](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2) contains an earlier build of `natsduet`. Use the instructions inside that kit.
 
 Two-node tools in the same series: [pgduet](https://github.com/fjvbn2003/pgduet) (PostgreSQL) · [mariaduet](https://github.com/fjvbn2003/mariaduet) (MariaDB) · [valkeyduet](https://github.com/fjvbn2003/valkeyduet) (Valkey) · [clickduet](https://github.com/fjvbn2003/clickduet) (ClickHouse) · [etcdduet](https://github.com/fjvbn2003/etcdduet) (etcd) · [weedduet](https://github.com/fjvbn2003/weedduet) (SeaweedFS) · [sqliteduet](https://github.com/fjvbn2003/sqliteduet) (SQLite) · [couchduet](https://github.com/fjvbn2003/couchduet) (CouchDB) · [s3duet](https://github.com/fjvbn2003/s3duet) (S3) · [ociduet](https://github.com/fjvbn2003/ociduet) (OCI images) · [gitduet](https://github.com/fjvbn2003/gitduet) (Git). [Duet Lab](https://github.com/fjvbn2003/duet-lab) compares them and ships the offline kit.
 

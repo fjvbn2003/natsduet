@@ -1,0 +1,84 @@
+{
+  "guests": 2,
+  "observed_at": "2026-12-30T11:16:52+00:00",
+  "transport": "WireGuard",
+  "image": "docker.io/library/nats@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a",
+  "source_sha256": "80b9206c108ce0cbac4cd9743b91a998dc1a5e430fbb2d8b4a58960611b84ebc",
+  "result": {
+    "source_stopped": true,
+    "audit_without_source": {
+      "metrics": {
+        "messages": 3
+      },
+      "schema": 1,
+      "tool": "natsduet",
+      "verified": true
+    },
+    "extra_message_rejected": true,
+    "standby_gap_rejected": true,
+    "target_without_acknowledgements_rejected": true,
+    "verified": {
+      "healthy": true,
+      "metrics": {
+        "pending_messages": 0,
+        "source_bytes": 24975,
+        "source_messages": 3,
+        "target_messages": 3
+      },
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [],
+      "schema": 1,
+      "tool": "natsduet"
+    },
+    "divergent": {
+      "healthy": false,
+      "metrics": {
+        "pending_messages": 0,
+        "source_bytes": 24984,
+        "source_messages": 4,
+        "target_messages": 4
+      },
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [
+        "divergent_messages"
+      ],
+      "schema": 1,
+      "tool": "natsduet"
+    },
+    "deleted_sequence": {
+      "healthy": false,
+      "metrics": {},
+      "nodes": {
+        "a": true,
+        "b": true
+      },
+      "reasons": [
+        "source_invalid"
+      ],
+      "schema": 1,
+      "tool": "natsduet"
+    },
+    "server_versions": [
+      "2.15.3",
+      "2.15.3"
+    ],
+    "stale_plan_no_writes": true,
+    "expected_sequence_enforced": true,
+    "preserved_repeated_headers": true,
+    "preserved_existing_prefix": true,
+    "target_ahead_blocked": true,
+    "restart_sequence": 2,
+    "verified_empty_and_binary_payloads": true
+  },
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "amd64",
+  "source_commit": "3cafaeef8a136134711cb118ca8bd0bb989a0c74",
+  "runtime": "rootless Podman 4.9.3",
+  "observer": "b"
+}

@@ -152,6 +152,10 @@ B 주소, 스트림 생성 시각과 설정, 순서가 있는 메시지 전체�
 WireGuard를 통해 B의 메시지 3개를 검증했습니다. 기존 시험 스트림에
 추가된 메시지 한 개와 보관용 스트림의 중간 누락을 각각 감지했습니다.
 
+[Ubuntu에서 실행한 시험](tests/ubuntu/two-guest.json)에서는 **양쪽 모두 메시지가 네 개**였고
+`pending_messages`도 0이었습니다. 그런데 내용을 대조하니 `divergent_messages`가
+나왔습니다. 개수만 보면 놓치는 차이입니다.
+
 ## 검증 범위
 
 | 관찰 결과 | 처리 |
@@ -179,7 +183,7 @@ WireGuard를 통해 B의 메시지 3개를 검증했습니다. 기존 시험 스
 - `check --json`과 `check --prometheus`는 subject와 본문, 자격 증명을 제외한
   집계값을 출력합니다. 종료 코드 0은 성공, 1은 차이 또는 실행 오류, 2는 입력 오류입니다.
 
-위 실습은 `main` 기준입니다. [오프라인 묶음 v0.1.0-rc.2](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2)에는 이 클라이언트와 별도 안내가 들어 있습니다.
+위 실습은 `main` 기준입니다. [오프라인 묶음 v0.1.0-rc.2](https://github.com/fjvbn2003/duet-lab/releases/tag/v0.1.0-rc.2)에는 이전 버전의 `natsduet`이 들어 있습니다. 그 묶음에서는 동봉한 안내를 따르세요.
 
 같은 시리즈의 두 노드 도구: [pgduet](https://github.com/fjvbn2003/pgduet/blob/main/README.ko.md) (PostgreSQL) · [mariaduet](https://github.com/fjvbn2003/mariaduet/blob/main/README.ko.md) (MariaDB) · [valkeyduet](https://github.com/fjvbn2003/valkeyduet/blob/main/README.ko.md) (Valkey) · [clickduet](https://github.com/fjvbn2003/clickduet/blob/main/README.ko.md) (ClickHouse) · [etcdduet](https://github.com/fjvbn2003/etcdduet/blob/main/README.ko.md) (etcd) · [weedduet](https://github.com/fjvbn2003/weedduet/blob/main/README.ko.md) (SeaweedFS) · [sqliteduet](https://github.com/fjvbn2003/sqliteduet/blob/main/README.ko.md) (SQLite) · [couchduet](https://github.com/fjvbn2003/couchduet/blob/main/README.ko.md) (CouchDB) · [s3duet](https://github.com/fjvbn2003/s3duet/blob/main/README.ko.md) (S3) · [ociduet](https://github.com/fjvbn2003/ociduet/blob/main/README.ko.md) (OCI 이미지) · [gitduet](https://github.com/fjvbn2003/gitduet/blob/main/README.ko.md) (Git). [Duet Lab](https://github.com/fjvbn2003/duet-lab/blob/main/README.ko.md)에서 전체 도구를 비교하고 오프라인 묶음을 받을 수 있습니다.
 
