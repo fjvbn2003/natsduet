@@ -423,6 +423,17 @@ def unbase(value):
         raise Invalid("invalid base64 data") from None
 
 
+# These applied once, when the message was first published. NATS stores them, and
+# gives them no meaning on delivery. A replay sets its own condition for B.
+PRECONDITIONS = (
+    b"Nats-Expected-Stream",
+    b"Nats-Expected-Last-Sequence",
+    b"Nats-Expected-Last-Subject-Sequence",
+    b"Nats-Expected-Last-Subject-Sequence-Subject",
+    b"Nats-Expected-Last-Msg-Id",
+)
+
+
 def user_headers(data):
     if not data:
         return [], None
@@ -440,13 +451,11 @@ def user_headers(data):
             and not any(v < 32 and v != 9 or v == 127 for v in value),
             "invalid message header",
         )
-        if key in (b"Nats-Expected-Last-Sequence", b"Nats-Expected-Stream"):
+        if key in PRECONDITIONS:
             continue
         if key.lower().startswith(b"nats-"):
-            need(
-                key == b"Nats-Msg-Id" and value.strip() and msgid is None,
-                "unsafe or repeated control header",
-            )
+            need(key == b"Nats-Msg-Id", "unsupported header " + key[:64].decode())
+            need(value.strip() and msgid is None, "empty or repeated Nats-Msg-Id")
             msgid = value.strip()
         retained.append(line)
     return retained, msgid
@@ -527,37 +536,43 @@ class Snapshot:
         self.messages = []
         self.digests = []
         self.bytes = 0
-        ids = set()
+        self.ids = {}
         for seq in range(1, self.state["count"] + 1):
             msg = client.api("MSG.GET", dict(seq=seq)).get("message")
-            need(
-                isinstance(msg, dict) and type(msg.get("seq")) is int and msg["seq"] == seq,
-                "missing or unexpected sequence",
-            )
-            subject = msg.get("subject")
-            need(
-                matches(subject, self.state["config"]["subjects"]), "subject outside the configured scope"
-            )
-            payload = unbase(msg.get("data", ""))
-            raw = unbase(msg.get("hdrs", ""))
-            self.bytes += len(payload) + len(raw)
-            need(self.bytes <= client.ep.args.max_bytes, "stream exceeds --max-bytes")
-            rows, msgid = user_headers(raw)
-            if msgid is not None:
-                need(msgid not in ids, "duplicate message ID in replay window")
-                ids.add(msgid)
-            self.messages.append((subject, payload, rows))
-            self.digests.append(
-                approval(
-                    [
-                        seq,
-                        subject,
-                        [base64.b64encode(line).decode() for line in rows],
-                        hashlib.sha256(payload).hexdigest(),
-                    ]
-                )
-            )
+            try:
+                self.add(seq, msg)
+            except Invalid as error:
+                raise Invalid("message %d: %s" % (seq, error)) from None
         self.unchanged()
+
+    def add(self, seq, msg):
+        need(
+            isinstance(msg, dict) and type(msg.get("seq")) is int and msg["seq"] == seq,
+            "missing or unexpected sequence",
+        )
+        subject = msg.get("subject")
+        need(
+            matches(subject, self.state["config"]["subjects"]), "subject outside the configured scope"
+        )
+        payload = unbase(msg.get("data", ""))
+        raw = unbase(msg.get("hdrs", ""))
+        self.bytes += len(payload) + len(raw)
+        need(self.bytes <= self.client.ep.args.max_bytes, "stream exceeds --max-bytes")
+        rows, msgid = user_headers(raw)
+        if msgid is not None:
+            first = self.ids.setdefault(msgid, seq)
+            need(first == seq, "same Nats-Msg-Id as message %d" % first)
+        self.messages.append((subject, payload, rows))
+        self.digests.append(
+            approval(
+                [
+                    seq,
+                    subject,
+                    [base64.b64encode(line).decode() for line in rows],
+                    hashlib.sha256(payload).hexdigest(),
+                ]
+            )
+        )
 
     def unchanged(self):
         need(

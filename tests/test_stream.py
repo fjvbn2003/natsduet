@@ -247,10 +247,51 @@ class Streams(unittest.TestCase):
             command("plan", *self.args, status=1)
         self.assertEqual(self.b.publishes, [])
 
+    def test_publish_preconditions_are_not_carried_over(self):
+        # NATS checks these once, when the message is first published, and stores them.
+        plain = self.plan()
+        self.a.events[1] = event(2, b"", headers=b"NATS/1.0\r\nNats-Expected-Last-Msg-Id: a\r\n\r\n")
+        head = (
+            TRACE[:-2]
+            + b"Nats-Expected-Last-Subject-Sequence: 2\r\n"
+            + b"Nats-Expected-Last-Subject-Sequence-Subject: orders.*\r\nX-Last: yes\r\n\r\n"
+        )
+        self.a.events[2] = event(3, b"\0\xff\r\n", headers=head)
+        p = self.plan()
+        self.assertNotEqual(p["source_sha256"], plain["source_sha256"])
+        self.apply(p["approval"])
+        condition = b"Nats-Expected-Stream: ORDERS\r\nNats-Expected-Last-Sequence: "
+        self.assertEqual(
+            [x[2] for x in self.b.publishes[1:]],
+            [b"NATS/1.0\r\n" + condition + b"1\r\n\r\n", TRACE[:-2] + b"X-Last: yes\r\n" + condition + b"2\r\n\r\n"],
+        )
+        command("verify", *self.args)
+        self.assertTrue(report("check", *self.args)["healthy"])
+        self.assertTrue(self.audit(p["standby_sha256"]))
+        # Every other header still counts.
+        self.a.events[2] = event(3, b"\0\xff\r\n", headers=head.replace(b"yes", b"no"))
+        self.assertEqual(report("check", *self.args, status=1)["reasons"], ["divergent_messages"])
+
+    def test_refused_message_is_named_by_its_sequence(self):
+        for value, expected in (
+            (event(2, headers=b"NATS/1.0\r\nNats-Rollup: sub\r\n\r\n"), "unsupported header Nats-Rollup"),
+            (event(2, headers=b"NATS/1.0\r\nnats-expected-stream: X\r\n\r\n"), "unsupported header nats-expected-stream"),
+            (event(2, subject="private.subject"), "subject outside the configured scope"),
+            (dict(event(2), data="**"), "invalid base64 data"),
+        ):
+            self.a.events[1] = value
+            with self.subTest(expected=expected):
+                with self.assertRaises(RuntimeError) as caught:
+                    self.plan()
+                self.assertIn("message 2: " + expected, str(caught.exception))
+                self.assertNotIn("private", str(caught.exception))
+                self.assertEqual(report("check", *self.args, status=1)["reasons"], ["source_invalid"])
+
     def test_same_id_twice_is_ambiguous(self):
         head = b"NATS/1.0\r\nNats-Msg-Id: repeat\r\n\r\n"
-        self.a.events = [event(1, headers=head), event(2, headers=head)]
-        command("plan", *self.args, status=1)
+        self.a.events = [event(1, headers=head), event(2), event(3, headers=head)]
+        with self.assertRaisesRegex(RuntimeError, "message 3: same Nats-Msg-Id as message 1"):
+            self.plan()
 
     def test_unexpected_subject_or_sequence_and_invalid_base64(self):
         for item in (

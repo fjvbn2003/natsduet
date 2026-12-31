@@ -166,9 +166,18 @@ WireGuard를 통해 B의 메시지 3개를 검증했습니다. 기존 시험 스
 | 모두 일치 | 쓰기 생략 |
 
 - 순서, subject, 본문, 애플리케이션 헤더의 값과 순서를 비교합니다.
-  고유한 `Nats-Msg-Id`는 보존하고 두 발행 조건 헤더는 새로 만듭니다.
-  그 밖의 예약된 `Nats-*` 헤더와 중복 ID는 거부합니다. 서버 시각, 소비자
+  고유한 `Nats-Msg-Id`는 보존합니다. 그 밖의 예약된 `Nats-*` 헤더와 중복 ID는
+  거부하고, 오류에 메시지 순서 번호와 헤더 이름을 표시합니다. 서버 시각, 소비자
   진행 위치, 설정, 접근 정책은 복사하지 않습니다.
+- NATS는 [발행 조건 헤더](https://docs.nats.io/learn/jetstream/advanced-publishing)인
+  `Nats-Expected-Stream`, `Nats-Expected-Last-Sequence`,
+  `Nats-Expected-Last-Subject-Sequence`,
+  `Nats-Expected-Last-Subject-Sequence-Subject`, `Nats-Expected-Last-Msg-Id`를
+  메시지와 함께 저장합니다. A가 메시지를 받을지 정할 때만 쓰이므로 복사하지 않습니다.
+  B에는 스트림과 직전 순서 번호 조건을 새로 넣습니다. `verify`, `check`, `audit`은
+  양쪽 모두에서 이 다섯 헤더를 비교하지 않습니다. 소비자가 받는 subject와 본문,
+  나머지 헤더는 같습니다. 애플리케이션이 다섯 헤더 중 하나를 직접 읽는다면 B에서는
+  값이 다르거나 없습니다.
 - 첫 토큰이 고정된 단순 ASCII subject와 기본 도메인의 독립 계정을 사용합니다.
   두 서버를 연결하는 경로를 없애세요. 별도 백업을 유지하고 데이터의 업무 규칙을
   확인한 뒤 운영자가 직접 전환을 결정합니다. 동시 쓰기 중의 시점 일관성과

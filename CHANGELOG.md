@@ -7,6 +7,15 @@ While the version is 0.x, any release may change commands, options or output.
 
 ## [Unreleased]
 
+- Replay messages that were published with `Nats-Expected-Last-Subject-Sequence`,
+  `Nats-Expected-Last-Subject-Sequence-Subject` or `Nats-Expected-Last-Msg-Id`.
+  One such message used to stop `plan`, `verify` and `check` for the whole stream.
+  These headers applied when A accepted the message. They are left out on B and
+  out of the comparison, like the two preconditions that were already replaced.
+  Approvals and saved `standby_sha256` values of other streams are unchanged.
+- Errors about a message start with its sequence number. An unsupported header is
+  named, and a repeated `Nats-Msg-Id` gives both sequence numbers. `check` still
+  reports only `source_invalid` or `target_invalid`.
 - `audit` no longer fails on unchanged data after an upgrade of the NATS server
   on B. `standby_sha256` now leaves out the `_nats.ver` and `_nats.level` entries
   that the running server adds to every reply, and settings that are unset.

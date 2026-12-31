@@ -124,6 +124,31 @@ def exercise(a, b, seed, *, stop_source=None):
         unheard[0].request("silent.one", b"1")
         command("plan", *silent, "--allow-plaintext", status=1)
         assert unheard[1].api("INFO")["state"]["messages"] == 0
+        # A client that updates a subject only if nobody else did leaves its condition in A.
+        guarded = ["nats://" + host + "/GUARDED" for host in (a, b)]
+        first, second = (connect(url, side) for url, side in zip(guarded, "ab"))
+        condition = (
+            b"NATS/1.0\r\nX-Event: update\r\nNats-Expected-Last-Msg-Id: one\r\n"
+            b"Nats-Expected-Last-Subject-Sequence: 1\r\n"
+            b"Nats-Expected-Last-Subject-Sequence-Subject: guarded.item\r\n\r\n"
+        )
+        first.request("guarded.item", b"1", b"NATS/1.0\r\nNats-Msg-Id: one\r\n\r\n")
+        first.request("guarded.item", b"2", condition)
+        try:
+            first.request("guarded.item", b"3", condition)
+        except api["Refused"]:
+            pass
+        else:
+            raise AssertionError("the source did not enforce the condition")
+        update = report("plan", *guarded, "--allow-plaintext")
+        command("apply", *guarded, "--allow-plaintext", "--isolated", "--approve", update["approval"])
+        command("verify", *guarded, "--allow-plaintext")
+        assert report("check", *guarded, "--allow-plaintext")["healthy"]
+        stored = [
+            base64.b64decode(x.api("MSG.GET", dict(seq=2))["message"]["hdrs"]) for x in (first, second)
+        ]
+        assert stored[0] == condition
+        assert stored[1] == api["publish_headers"]("GUARDED", 2, [b"X-Event: update"])
         if stop_source:
             stop_source()
 
@@ -150,6 +175,7 @@ def exercise(a, b, seed, *, stop_source=None):
             extra_message_rejected=True,
             standby_gap_rejected=True,
             target_without_acknowledgements_rejected=True,
+            publish_preconditions_not_carried_over=True,
             verified=verified,
             divergent=mismatch,
             deleted_sequence=gap,

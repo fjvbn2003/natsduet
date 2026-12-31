@@ -176,10 +176,19 @@ messages on each side** and `pending_messages` at zero. The check reported
 | Matching content | No writes required |
 
 - The digest covers sequence, subject, payload and ordered application
-  headers. Unique `Nats-Msg-Id` values are carried over. The two publish
-  precondition headers are regenerated. Other reserved `Nats-*` fields
-  and duplicate IDs are rejected. Server timestamps, consumer progress,
+  headers. Unique `Nats-Msg-Id` values are carried over. Other reserved
+  `Nats-*` fields and duplicate IDs are rejected, and the error gives the
+  sequence number and the header name. Server timestamps, consumer progress,
   configuration and access policies are outside the copy.
+- NATS stores the [publish preconditions](https://docs.nats.io/learn/jetstream/advanced-publishing)
+  `Nats-Expected-Stream`, `Nats-Expected-Last-Sequence`,
+  `Nats-Expected-Last-Subject-Sequence`,
+  `Nats-Expected-Last-Subject-Sequence-Subject` and
+  `Nats-Expected-Last-Msg-Id` with a message. They only decide whether A accepts
+  the message, so they are not copied. B gets its own stream and last sequence
+  condition. `verify`, `check` and `audit` ignore these five headers on both
+  sides. A consumer receives the same subject, payload and other headers. If an
+  application reads one of the five itself, it sees a different value or none on B.
 - Use simple ASCII subjects rooted in a literal application namespace.
   Use independent default-domain JetStream accounts without routes
   between the two services. Keep an independent backup and check application
